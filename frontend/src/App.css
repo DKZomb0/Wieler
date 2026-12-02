@@ -78,13 +78,27 @@ body {
 
 /* ── Search ── */
 .search { display: flex; gap: 8px; }
-input {
+input, select {
   width: 100%; min-height: 48px; padding: 0 14px;
   border: 1.5px solid var(--edge); border-radius: var(--radius);
   background: var(--surface); color: var(--ink);
   font-size: 17px; /* 16px+ stops iOS zooming on focus */
 }
 .search input { flex: 1; }
+.filter { display: block; margin-top: 10px; }
+select { appearance: auto; }
+.count { margin: 0 0 10px; color: var(--muted); font-size: 15px; }
+.more { margin-top: 14px; }
+
+.combo { position: relative; }
+.combo-list {
+  position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 4px);
+  max-height: 240px; overflow-y: auto; margin: 0; padding: 4px; list-style: none;
+  background: var(--surface); border: 1.5px solid var(--ink); border-radius: var(--radius);
+  box-shadow: 0 8px 20px rgba(14, 26, 43, 0.18);
+}
+.combo-option { min-height: 44px; display: flex; align-items: center; padding: 0 10px; border-radius: 4px; cursor: pointer; }
+.combo-option:hover, .combo-option.is-active { background: var(--jersey-soft); }
 .search .btn { flex: none; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }

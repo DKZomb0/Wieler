@@ -49,3 +49,16 @@ create policy "writers delete results" on race_results for delete to authenticat
 grant select on groups, group_members to authenticated;
 grant select, insert, update, delete on race_results to authenticated;
 -- Add people with: insert into group_members (group_id, user_id) select g.id, u.id from groups g, auth.users u where g.name = '...' and u.email = '...';
+
+-- Every race name, team and category already entered, for form suggestions and the category filter.
+create or replace function form_options() returns jsonb
+language sql stable security invoker set search_path = public as $$
+  select jsonb_build_object(
+    'raceNames', coalesce((select jsonb_agg(v order by v) from (select distinct "raceName" v from race_results) s), '[]'),
+    'teams', coalesce((select jsonb_agg(v order by v) from (select distinct team v from race_results where team is not null) s), '[]'),
+    'categories', coalesce((select jsonb_agg(jsonb_build_object('value', v, 'count', n) order by n desc)
+      from (select categorie v, count(*) n from race_results where categorie is not null group by categorie) s), '[]')
+  );
+$$;
+revoke execute on function form_options() from public, anon;
+grant execute on function form_options() to authenticated;

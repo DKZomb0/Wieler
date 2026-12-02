@@ -1,5 +1,6 @@
 const dbFor = require("./_db");
 
+const PAGE = 30;
 const FIELDS = ["racerName", "raceName", "score", "raceDate", "categorie", "team"];
 
 module.exports = async (req, res) => {
@@ -9,25 +10,33 @@ module.exports = async (req, res) => {
   if (!auth?.user) return res.status(401).json({ error: "Not logged in" });
   const userId = auth.user.id;
 
-  const { search, racer, id } = req.query;
+  const { search, racer, categorie, offset, options, id } = req.query;
   const table = () => db.from("race_results");
   const fail = (error) => res.status(500).json({ error: error.message });
 
   if (req.method === "GET") {
-    let q = table().select("*");
+    if (options !== undefined) {
+      const { data, error } = await db.rpc("form_options");
+      return error ? fail(error) : res.status(200).json(data);
+    }
     if (search !== undefined) {
       const s = search.trim();
       if (!s) return res.status(200).json([]);
       // escape LIKE wildcards so user input is matched literally
-      const { data, error } = await q.ilike("racerName", `%${s.replace(/[\\%_]/g, "\\$&")}%`);
+      const { data, error } = await table().select("racerName").ilike("racerName", `%${s.replace(/[\\%_]/g, "\\$&")}%`).limit(1000);
       if (error) return fail(error);
       return res.status(200).json([...new Set(data.map((r) => r.racerName))]);
     }
+    let q = table().select("*", { count: "exact" });
     if (racer) q = q.eq("racerName", racer);
-    q = q.order("raceDate", { ascending: false });
-    if (!racer) q = q.limit(20);
-    const { data, error } = await q;
-    return error ? fail(error) : res.status(200).json(data);
+    if (categorie) q = q.eq("categorie", categorie);
+    const from = Math.max(parseInt(offset, 10) || 0, 0);
+    // id as tie-breaker: many rows share a race date, and paging needs a stable order
+    q = q.order("raceDate", { ascending: false }).order("id").range(from, from + PAGE - 1);
+    const { data, error, count } = await q;
+    if (error) return fail(error);
+    res.setHeader("X-Total-Count", String(count));
+    return res.status(200).json(data);
   }
 
   if (req.method === "POST" || req.method === "PUT" || req.method === "DELETE") {

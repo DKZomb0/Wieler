@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import LoginPage from "./components/LoginPage";
+import Combobox from "./components/Combobox";
+import { CATEGORY_GROUPS, KNOWN_CATEGORIES } from "./categories";
 import supabase from "./supabase";
 import config from "./config";
 import "./App.css";
@@ -21,9 +23,10 @@ const App = () => {
   const canWrite = !!memberships?.some((m) => m.can_write);
   const [searchTerm, setSearchTerm] = useState("");
   const [suggestions, setSuggestions] = useState([]);
-  const [selectedRacer, setSelectedRacer] = useState("");
+  const [filter, setFilter] = useState({ racer: "", categorie: "" });
   const [raceHistory, setRaceHistory] = useState([]);
-  const [showingRecent, setShowingRecent] = useState(true);
+  const [total, setTotal] = useState(0);
+  const [options, setOptions] = useState({ raceNames: [], teams: [], categories: [] });
   const [editingId, setEditingId] = useState(null);
   const [formOpen, setFormOpen] = useState(false);
   const [formData, setFormData] = useState({
@@ -70,11 +73,6 @@ const App = () => {
     };
   }, [session]);
 
-  const raceNameSuggestions = useMemo(() => {
-    const unique = new Set(raceHistory.map((race) => race.raceName));
-    return Array.from(unique);
-  }, [raceHistory]);
-
   const prefillState = React.useRef({ lastRacer: "", applied: false });
 
   useEffect(() => {
@@ -103,8 +101,7 @@ const App = () => {
 
   const handleLogout = () => {
     supabase.auth.signOut();
-    setSelectedRacer("");
-    setShowingRecent(true);
+    setFilter({ racer: "", categorie: "" });
     setRaceHistory([]);
     setSuggestions([]);
   };
@@ -134,53 +131,41 @@ const App = () => {
     }
   }, [headers, playerName]);
 
-  const fetchRecentEntries = useCallback(async () => {
-    setIsLoading(true);
+  const loadResults = useCallback(async (next, offset = 0) => {
+    setIsLoading(offset === 0);
     setError("");
     try {
-      const response = await fetch(`${config.apiBaseUrl}/api/races`, { headers });
-      if (!response.ok) throw new Error("Kon recente resultaten niet laden");
+      const params = new URLSearchParams();
+      if (next.racer) params.set("racer", next.racer);
+      if (next.categorie) params.set("categorie", next.categorie);
+      if (offset) params.set("offset", offset);
+      const response = await fetch(`${config.apiBaseUrl}/api/races?${params}`, { headers });
+      if (!response.ok) throw new Error("Kon resultaten niet laden");
       const data = await response.json();
-      setRaceHistory(data);
-      setSelectedRacer("");
-      setShowingRecent(true);
+      setRaceHistory((prev) => (offset ? [...prev, ...data] : data));
+      setTotal(Number(response.headers.get("X-Total-Count")) || 0);
+      setFilter(next);
     } catch (err) {
       setError(err.message);
-      setRaceHistory([]);
+      if (!offset) setRaceHistory([]);
     } finally {
       setIsLoading(false);
     }
   }, [headers]);
 
-  const fetchRaceHistory = async (racer) => {
-    if (!racer) return;
-    setIsLoading(true);
-    setError("");
+  // Every race name, team and category already entered, for the form's suggestions and the filter.
+  const loadOptions = useCallback(async () => {
     try {
-      const response = await fetch(
-        `${config.apiBaseUrl}/api/races?racer=${encodeURIComponent(racer)}`,
-        { headers }
-      );
-      if (!response.ok) throw new Error("Kon resultaten niet laden");
-      const data = await response.json();
-      setRaceHistory(data);
-      setSelectedRacer(racer);
-      setShowingRecent(false);
-    } catch (err) {
-      setError(err.message);
-      setRaceHistory([]);
-    } finally {
-      setIsLoading(false);
+      const response = await fetch(`${config.apiBaseUrl}/api/races?options=1`, { headers });
+      if (response.ok) setOptions(await response.json());
+    } catch {
+      /* suggestions are optional */
     }
-  };
+  }, [headers]);
 
   const handleSearch = (e) => {
     e.preventDefault();
-    if (!searchTerm.trim()) {
-      fetchRecentEntries();
-    } else {
-      fetchRaceHistory(searchTerm.trim());
-    }
+    loadResults({ ...filter, racer: searchTerm.trim() });
   };
 
   const handleAddRace = async (e) => {
@@ -219,11 +204,8 @@ const App = () => {
           : `Race voor ${newEntry.racerName} opgeslagen.`
       );
 
-      setRaceHistory((prev) => {
-        if (editingId) return prev.map((race) => (race.id === editingId ? newEntry : race));
-        if (selectedRacer && newEntry.racerName === selectedRacer) return [newEntry, ...prev];
-        return prev;
-      });
+      loadResults(filter);
+      loadOptions();
 
       setSuggestions([]);
       setFormData({ racerName: "", raceName: "", score: "", raceDate: "", categorie: "", team: "" });
@@ -256,6 +238,7 @@ const App = () => {
       });
       if (!response.ok && response.status !== 204) throw new Error("Verwijderen mislukt");
       setRaceHistory((prev) => prev.filter((item) => item.id !== race.id));
+      setTotal((t) => t - 1);
       setStatusMessage("Resultaat verwijderd.");
       if (editingId === race.id) cancelEdit();
     } catch (err) {
@@ -270,8 +253,9 @@ const App = () => {
 
   useEffect(() => {
     if (!playerName) return;
-    fetchRecentEntries();
-  }, [playerName, fetchRecentEntries]);
+    loadResults({ racer: "", categorie: "" });
+    loadOptions();
+  }, [playerName]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (session === undefined) return null;
   if (!playerName) return <LoginPage />;
@@ -308,6 +292,21 @@ const App = () => {
             <button type="submit" className="btn btn-primary">Zoeken</button>
           </form>
 
+          <label className="filter">
+            <span className="sr-only">Categorie</span>
+            <select
+              value={filter.categorie}
+              onChange={(e) => loadResults({ ...filter, categorie: e.target.value })}
+            >
+              <option value="">Alle categorieën</option>
+              {options.categories.map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.value} ({c.count})
+                </option>
+              ))}
+            </select>
+          </label>
+
           {suggestions.length > 0 && (
             <ul className="chips" aria-label="Suggesties">
               {suggestions.map((name) => (
@@ -317,7 +316,7 @@ const App = () => {
                     className="chip"
                     onClick={() => {
                       setSearchTerm(name);
-                      fetchRaceHistory(name);
+                      loadResults({ ...filter, racer: name });
                     }}
                   >
                     {name}
@@ -329,21 +328,22 @@ const App = () => {
 
           <div className="results-head">
             <h2 id="results-title">
-              {showingRecent ? "Recente resultaten" : selectedRacer}
+              {[filter.racer, filter.categorie].filter(Boolean).join(" – ") || "Recente resultaten"}
             </h2>
-            {!showingRecent && (
+            {(filter.racer || filter.categorie) && (
               <button
                 type="button"
                 className="btn btn-link"
                 onClick={() => {
                   setSearchTerm("");
-                  fetchRecentEntries();
+                  loadResults({ racer: "", categorie: "" });
                 }}
               >
-                Terug naar recent
+                Filters wissen
               </button>
             )}
           </div>
+          {!isLoading && <p className="count">{total} resultaten</p>}
 
           {memberships?.length === 0 && (
             <p className="note">Je bent nog niet toegevoegd aan een groep. Vraag een beheerder om toegang.</p>
@@ -353,8 +353,8 @@ const App = () => {
 
           {!isLoading && raceHistory.length === 0 && (
             <p className="note">
-              {selectedRacer
-                ? `Geen resultaten gevonden voor ${selectedRacer}.`
+              {filter.racer || filter.categorie
+                ? "Geen resultaten voor deze selectie."
                 : "Nog geen resultaten. Voeg je eerste race toe."}
             </p>
           )}
@@ -370,7 +370,7 @@ const App = () => {
                       className="row-rider"
                       onClick={() => {
                         setSearchTerm(race.racerName);
-                        fetchRaceHistory(race.racerName);
+                        loadResults({ ...filter, racer: race.racerName });
                       }}
                     >
                       {race.racerName}
@@ -393,6 +393,16 @@ const App = () => {
               ))}
             </ul>
           )}
+
+          {!isLoading && raceHistory.length < total && (
+            <button
+              type="button"
+              className="btn btn-wide more"
+              onClick={() => loadResults(filter, raceHistory.length)}
+            >
+              Toon meer ({raceHistory.length} van {total})
+            </button>
+          )}
         </section>
 
         {canWrite && <section
@@ -408,31 +418,23 @@ const App = () => {
           <form className="form" onSubmit={handleAddRace}>
             <label className="field">
               <span>Renner</span>
-              <input
-                type="text"
-                {...field("racerName")}
-                onChange={(e) => {
-                  setFormData({ ...formData, racerName: e.target.value });
-                  fetchSuggestions(e.target.value);
+              <Combobox
+                value={formData.racerName}
+                options={suggestions}
+                onChange={(v) => {
+                  setFormData((prev) => ({ ...prev, racerName: v }));
+                  fetchSuggestions(v);
                 }}
-                list="racer-name-suggestions"
-                autoComplete="off"
               />
-              <datalist id="racer-name-suggestions">
-                {suggestions.map((name) => (
-                  <option value={name} key={`form-${name}`} />
-                ))}
-              </datalist>
             </label>
 
             <label className="field">
               <span>Wedstrijd</span>
-              <input type="text" {...field("raceName")} list="race-name-suggestions" autoComplete="off" />
-              <datalist id="race-name-suggestions">
-                {raceNameSuggestions.map((name) => (
-                  <option value={name} key={`race-${name}`} />
-                ))}
-              </datalist>
+              <Combobox
+                value={formData.raceName}
+                options={options.raceNames}
+                onChange={(v) => setFormData((prev) => ({ ...prev, raceName: v }))}
+              />
             </label>
 
             <div className="field-pair">
@@ -449,13 +451,30 @@ const App = () => {
             <div className="field-pair">
               <label className="field">
                 <span>Categorie</span>
-                <input type="text" {...field("categorie")} placeholder="Optioneel" />
-              </label>
-              <label className="field">
-                <span>Team</span>
-                <input type="text" {...field("team")} placeholder="Optioneel" />
+                <select {...field("categorie")}>
+                  <option value="">Geen categorie</option>
+                  {CATEGORY_GROUPS.map((g) => (
+                    <optgroup key={g.label} label={g.label}>
+                      {g.items.map(([value, label]) => (
+                        <option key={value} value={value}>{label}</option>
+                      ))}
+                    </optgroup>
+                  ))}
+                  {formData.categorie && !KNOWN_CATEGORIES.has(formData.categorie) && (
+                    <option value={formData.categorie}>{formData.categorie} (oud)</option>
+                  )}
+                </select>
               </label>
             </div>
+
+            <label className="field">
+              <span>Team</span>
+              <Combobox
+                value={formData.team}
+                options={options.teams}
+                onChange={(v) => setFormData((prev) => ({ ...prev, team: v }))}
+              />
+            </label>
 
             <div className="form-actions">
               <button type="submit" className="btn btn-primary btn-wide">
